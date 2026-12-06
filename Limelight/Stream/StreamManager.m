@@ -86,6 +86,12 @@
     _config.appVersion = appversion;
     _config.gfeVersion = gfeVersion;
     
+    if (self.isCancelled) {
+        // Stopped while talking to the host: don't launch anything on it
+        Log(LOG_I, @"[%c] Stream stopped before the app was launched", 'A' + _slot);
+        return;
+    }
+    
     // resumeApp and launchApp handle calling launchFailed
     NSString* sessionUrl;
     if ([serverState hasSuffix:@"_SERVER_BUSY"]) {
@@ -105,6 +111,13 @@
     
     // Initializing the renderer must be done on the main thread
     dispatch_async(dispatch_get_main_queue(), ^{
+        if (self.isCancelled) {
+            // The stream was stopped while the app was being launched on the host.
+            // Starting the connection now would leave it running with nobody to stop it.
+            Log(LOG_I, @"[%c] Stream stopped before the connection was started", 'A' + self->_slot);
+            return;
+        }
+
         VideoDecoderRenderer* renderer = [[VideoDecoderRenderer alloc] initWithView:self->_renderView callbacks:self->_callbacks streamAspectRatio:(float)self->_config.width / (float)self->_config.height useFramePacing:self->_config.useFramePacing];
         self->_connection = [[Connection alloc] initWithConfig:self->_config renderer:renderer connectionCallbacks:self->_callbacks slot:self->_slot];
         NSOperationQueue* opQueue = [[NSOperationQueue alloc] init];
@@ -119,6 +132,8 @@
 
 - (void) stopStream
 {
+    // Keeps a stream that is still being launched from starting its connection
+    [self cancel];
     [_connection terminate];
 }
 

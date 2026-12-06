@@ -21,6 +21,7 @@
 #import "AppListResponse.h"
 #import "ServerInfoResponse.h"
 #import "StreamFrameViewController.h"
+#import "SplitStreamViewController.h"
 #import "LoadingFrameViewController.h"
 #import "ComputerScrollView.h"
 #import "TemporaryApp.h"
@@ -850,6 +851,12 @@ static NSMutableSet* hostList;
         // before we call prepareToStreamApp.
         [[self revealViewController] revealToggleAnimated:NO];
     }
+#else
+    // Debug setting: start a split screen session instead of a regular stream
+    if ([[NSUserDefaults standardUserDefaults] boolForKey:@"debugSplitScreen"]) {
+        [self startDebugSplitScreenWithApp:app];
+        return;
+    }
 #endif
     
     if ([self findRunningApp:app.host]) {
@@ -860,6 +867,82 @@ static NSMutableSet* hostList;
         [self performSegueWithIdentifier:@"createStreamFrame" sender:nil];
     }
 }
+
+#if TARGET_OS_TV
+// Debug entry point of the split screen mode, until it gets its own UI: the
+// clicked app is streamed on the left half, and the right half shows the other
+// paired PC that is online (the first one by name), running the app of the
+// same name if it has one, or else its Desktop.
+- (void) startDebugSplitScreenWithApp:(TemporaryApp*)leftApp {
+    TemporaryHost* rightHost = nil;
+    @synchronized (hostList) {
+        NSArray* sortedHosts = [[hostList allObjects] sortedArrayUsingSelector:@selector(compareName:)];
+        for (TemporaryHost* host in sortedHosts) {
+            if (host != leftApp.host &&
+                host.pairState == PairStatePaired &&
+                host.state == StateOnline &&
+                host.activeAddress != nil) {
+                rightHost = host;
+                break;
+            }
+        }
+    }
+    
+    NSString* error = nil;
+    TemporaryApp* rightApp = nil;
+    if (rightHost == nil) {
+        error = @"Split screen needs a second paired PC that is online.";
+    }
+    else {
+        TemporaryApp* desktopApp = nil;
+        for (TemporaryApp* candidate in rightHost.appList) {
+            if (candidate.name == nil) {
+                continue;
+            }
+            if (leftApp.name != nil && [candidate.name caseInsensitiveCompare:leftApp.name] == NSOrderedSame) {
+                rightApp = candidate;
+                break;
+            }
+            if ([candidate.name caseInsensitiveCompare:@"Desktop"] == NSOrderedSame) {
+                desktopApp = candidate;
+            }
+        }
+        if (rightApp == nil) {
+            rightApp = desktopApp;
+        }
+        if (rightApp == nil) {
+            error = [NSString stringWithFormat:@"No \"%@\" or \"Desktop\" app is known for %@. Open the app list of that PC once, then try again.", leftApp.name, rightHost.name];
+        }
+    }
+    
+    if (error != nil) {
+        Log(LOG_E, @"Split screen: %@", error);
+        UIAlertController* alert = [UIAlertController alertControllerWithTitle:@"Split Screen"
+                                                                       message:error
+                                                                preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+        [[self activeViewController] presentViewController:alert animated:YES completion:nil];
+        return;
+    }
+    
+    NSMutableArray<StreamConfiguration*>* configs = [[NSMutableArray alloc] init];
+    NSMutableArray<NSString*>* names = [[NSMutableArray alloc] init];
+    for (TemporaryApp* app in @[leftApp, rightApp]) {
+        // Start from the regular stream configuration of this app, then
+        // adapt it to half a screen
+        [self prepareToStreamApp:app];
+        [SplitStreamViewController applySplitProfileToConfig:_streamConfig];
+        [configs addObject:_streamConfig];
+        [names addObject:[NSString stringWithFormat:@"%@ - %@", app.host.name, app.name]];
+    }
+    _streamConfig = nil;
+    
+    Log(LOG_I, @"Split screen: left = %@, right = %@", names[0], names[1]);
+    
+    SplitStreamViewController* splitFrame = [[SplitStreamViewController alloc] initWithConfigs:configs names:names];
+    [self.navigationController pushViewController:splitFrame animated:YES];
+}
+#endif
 
 - (TemporaryApp*) findRunningApp:(TemporaryHost*)host {
     for (TemporaryApp* app in host.appList) {

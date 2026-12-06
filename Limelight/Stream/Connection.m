@@ -41,6 +41,11 @@ static NSLock* slotLocks[CONNECTION_SLOT_COUNT];
 // must stay alive on its own until its library copy has been stopped: see -terminate.
 static __weak Connection* slotConnections[CONNECTION_SLOT_COUNT];
 
+// SDL's audio subsystem is shared by all slots, and its initialization and
+// shutdown are not thread-safe: opening and closing the audio device of a slot
+// is serialized by this lock. Recursive, since a failed open cleans up after itself.
+static NSRecursiveLock* audioSetupLock;
+
 @implementation Connection {
     SERVER_INFORMATION _serverInfo;
     STREAM_CONFIGURATION _streamConfig;
@@ -63,6 +68,7 @@ static __weak Connection* slotConnections[CONNECTION_SLOT_COUNT];
     video_stats_t _lastVideoStats;
     NSLock* _videoStatsLock;
 
+    BOOL _audioOutputDisabled;
     SDL_AudioDeviceID _audioDevice;
     OPUS_MULTISTREAM_CONFIGURATION _audioConfig;
     void* _audioBuffer;
@@ -235,8 +241,25 @@ static __weak Connection* slotConnections[CONNECTION_SLOT_COUNT];
 
 -(int) arInitWithOpusConfig:(POPUS_MULTISTREAM_CONFIGURATION)opusConfig
 {
+    int ret;
+
+    [audioSetupLock lock];
+    ret = [self openAudioWithOpusConfig:opusConfig];
+    [audioSetupLock unlock];
+
+    return ret;
+}
+
+-(int) openAudioWithOpusConfig:(POPUS_MULTISTREAM_CONFIGURATION)opusConfig
+{
     int err;
     SDL_AudioSpec want, have;
+
+    if (_audioOutputDisabled) {
+        // Nothing to open: the samples of this stream are dropped
+        Log(LOG_I, @"[%c] Audio output disabled for this stream", 'A' + _slot);
+        return 0;
+    }
 
     if (SDL_InitSubSystem(SDL_INIT_AUDIO) < 0) {
         Log(LOG_E, @"Failed to initialize audio subsystem: %s\n", SDL_GetError());
@@ -288,6 +311,12 @@ static __weak Connection* slotConnections[CONNECTION_SLOT_COUNT];
 
 -(void) arCleanup
 {
+    if (_audioOutputDisabled) {
+        return;
+    }
+
+    [audioSetupLock lock];
+
     if (_opusDecoder != NULL) {
         opus_multistream_decoder_destroy(_opusDecoder);
         _opusDecoder = NULL;
@@ -304,11 +333,17 @@ static __weak Connection* slotConnections[CONNECTION_SLOT_COUNT];
     }
 
     SDL_QuitSubSystem(SDL_INIT_AUDIO);
+
+    [audioSetupLock unlock];
 }
 
 -(void) arDecodeAndPlaySample:(char*)sampleData length:(int)sampleLength
 {
     int decodeLen;
+
+    if (_audioOutputDisabled) {
+        return;
+    }
 
     // Don't queue if there's already more than 30 ms of audio data waiting
     // in Moonlight's audio queue.
@@ -516,6 +551,10 @@ DEFINE_SLOT_CALLBACKS(1)
 
 -(void) terminate
 {
+    // If this connection has not started yet (it may be waiting for another
+    // slot to finish starting), this keeps it from starting at all: see -main.
+    [self cancel];
+
     // Interrupt any action blocking LiStartConnection(). This is
     // thread-safe and done outside the slot lock on purpose, since we
     // won't be able to acquire it if LiStartConnection is in
@@ -526,14 +565,22 @@ DEFINE_SLOT_CALLBACKS(1)
     // on a thread inside common and we don't want to deadlock. It also avoids
     // blocking on the caller's thread waiting to acquire the slot lock.
     //
-    // The block retains this Connection on purpose: the library invokes our
-    // callbacks while it stops (audio cleanup, renderer stop), and they only
-    // reach us for as long as we are alive.
+    // This Connection is kept alive until the library has stopped: the library
+    // invokes our callbacks while it stops (audio cleanup, renderer stop), and
+    // they only reach us for as long as we are alive. It is then let go on the
+    // main thread, because it may be the last owner of the renderer and of the
+    // UIKit objects behind it.
+    CFTypeRef keepAlive = CFBridgingRetain(self);
+    __unsafe_unretained Connection* connection = self;
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0), ^{
-        NSLock* slotLock = slotLocks[self->_slot];
+        NSLock* slotLock = slotLocks[connection->_slot];
         [slotLock lock];
-        self->_api->LiStopConnection();
+        connection->_api->LiStopConnection();
         [slotLock unlock];
+
+        dispatch_async(dispatch_get_main_queue(), ^{
+            CFRelease(keepAlive);
+        });
     });
 }
 
@@ -551,6 +598,7 @@ DEFINE_SLOT_CALLBACKS(1)
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
         startLock = [[NSLock alloc] init];
+        audioSetupLock = [[NSRecursiveLock alloc] init];
         for (int i = 0; i < CONNECTION_SLOT_COUNT; i++) {
             slotLocks[i] = [[NSLock alloc] init];
         }
@@ -596,6 +644,7 @@ DEFINE_SLOT_CALLBACKS(1)
 
     _renderer = myRenderer;
     _callbacks = callbacks;
+    _audioOutputDisabled = config.audioOutputDisabled;
 
     // The renderer pulls its frames from the same library copy as this connection
     [_renderer bindToConnection:self api:_api];
@@ -658,6 +707,15 @@ DEFINE_SLOT_CALLBACKS(1)
 
     [startLock lock];
     [slotLock lock];
+
+    if (self.isCancelled) {
+        // Terminated while waiting for the locks. Starting now would leave the
+        // stream running with nobody to stop it.
+        Log(LOG_I, @"[%c] Connection terminated before it started", 'A' + _slot);
+        [slotLock unlock];
+        [startLock unlock];
+        return;
+    }
 
     // From now on, the callbacks of this slot are delivered to this connection.
     // This is done under the slot lock, so a previous connection on this slot

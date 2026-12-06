@@ -32,4 +32,7 @@
 @property BOOL useFramePacing;
 @property NSData* serverCert;
 
+// Split screen only: the audio of this stream is received but not played
+@property BOOL audioOutputDisabled;
+
 @end
