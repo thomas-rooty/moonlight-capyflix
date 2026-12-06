@@ -151,9 +151,21 @@
     _tipLabel.textAlignment = NSTextAlignmentCenter;
     _tipLabel.center = CGPointMake(self.view.frame.size.width / 2, self.view.frame.size.height * 0.9);
     
+    int slot = 0;
+#if TARGET_OS_TV
+    // Debug setting: run this stream on the second copy of moonlight-common-c,
+    // to check that copy on its own before both are used side by side. Input is
+    // not sent to the host in this mode, since it always goes through the first copy.
+    if ([[NSUserDefaults standardUserDefaults] boolForKey:@"debugUseLibB"]) {
+        Log(LOG_I, @"[B] Debug setting enabled: streaming through the second library copy");
+        slot = 1;
+    }
+#endif
+    
     _streamMan = [[StreamManager alloc] initWithConfig:self.streamConfig
                                             renderView:_streamView
-                                   connectionCallbacks:self];
+                                   connectionCallbacks:self
+                                                  slot:slot];
     NSOperationQueue* opQueue = [[NSOperationQueue alloc] init];
     [opQueue addOperation:_streamMan];
     
@@ -392,7 +404,7 @@
 - (void)connectionTerminated:(int)errorCode {
     Log(LOG_I, @"Connection terminated: %d", errorCode);
     
-    unsigned int portFlags = LiGetPortFlagsFromTerminationErrorCode(errorCode);
+    unsigned int portFlags = [self streamApi]->LiGetPortFlagsFromTerminationErrorCode(errorCode);
     unsigned int portTestResults = LiTestClientConnectivity(CONN_TEST_SERVER, 443, portFlags);
     
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -584,6 +596,11 @@
     });
 }
 
+// The copy of moonlight-common-c that the current stream runs on
+- (const LI_API*) streamApi {
+    return _streamMan != nil ? [_streamMan api] : LiApiForSlot(0);
+}
+
 - (void) updatePreferredDisplayMode:(BOOL)streamActive {
 #if TARGET_OS_TV
     if (@available(tvOS 11.2, *)) {
@@ -594,7 +611,7 @@
         if (streamActive) {
             int dynamicRange;
             
-            if (LiGetCurrentHostDisplayHdrMode()) {
+            if ([self streamApi]->LiGetCurrentHostDisplayHdrMode()) {
                 dynamicRange = 2; // HDR10
             }
             else {

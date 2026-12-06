@@ -26,9 +26,17 @@ typedef struct {
 @interface Connection : NSOperation <NSStreamDelegate>
 
 -(id) initWithConfig:(StreamConfiguration*)config renderer:(VideoDecoderRenderer*)myRenderer connectionCallbacks:(id<ConnectionCallbacks>)callbacks;
+
+// Binds the connection to a slot, i.e. to one copy of moonlight-common-c (see LiApi.h).
+// Slot 0 is the regular copy, used by the initializer above. Slot 1 exists on tvOS only.
+-(id) initWithConfig:(StreamConfiguration*)config renderer:(VideoDecoderRenderer*)myRenderer connectionCallbacks:(id<ConnectionCallbacks>)callbacks slot:(int)slot;
+
 -(void) terminate;
 -(void) main;
 -(BOOL) getVideoStats:(video_stats_t*)stats;
 -(NSString*) getActiveCodecName;
+
+// Called by the renderer for each frame it pulls from the library
+-(int) submitDecodeUnit:(PDECODE_UNIT)decodeUnit;
 
 @end

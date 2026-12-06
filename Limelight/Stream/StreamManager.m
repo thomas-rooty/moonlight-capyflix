@@ -25,10 +25,16 @@
     UIView* _renderView;
     id<ConnectionCallbacks> _callbacks;
     Connection* _connection;
+    int _slot;
 }
 
 - (id) initWithConfig:(StreamConfiguration*)config renderView:(UIView*)view connectionCallbacks:(id<ConnectionCallbacks>)callbacks {
+    return [self initWithConfig:config renderView:view connectionCallbacks:callbacks slot:0];
+}
+
+- (id) initWithConfig:(StreamConfiguration*)config renderView:(UIView*)view connectionCallbacks:(id<ConnectionCallbacks>)callbacks slot:(int)slot {
     self = [super init];
+    _slot = slot;
     _config = config;
     _renderView = view;
     _callbacks = callbacks;
@@ -100,10 +106,15 @@
     // Initializing the renderer must be done on the main thread
     dispatch_async(dispatch_get_main_queue(), ^{
         VideoDecoderRenderer* renderer = [[VideoDecoderRenderer alloc] initWithView:self->_renderView callbacks:self->_callbacks streamAspectRatio:(float)self->_config.width / (float)self->_config.height useFramePacing:self->_config.useFramePacing];
-        self->_connection = [[Connection alloc] initWithConfig:self->_config renderer:renderer connectionCallbacks:self->_callbacks];
+        self->_connection = [[Connection alloc] initWithConfig:self->_config renderer:renderer connectionCallbacks:self->_callbacks slot:self->_slot];
         NSOperationQueue* opQueue = [[NSOperationQueue alloc] init];
         [opQueue addOperation:self->_connection];
     });
+}
+
+- (const LI_API*) api
+{
+    return LiApiForSlot(_slot);
 }
 
 - (void) stopStream
@@ -160,7 +171,7 @@
     
     uint32_t rtt, variance;
     NSString* latencyString;
-    if (LiGetEstimatedRttInfo(&rtt, &variance)) {
+    if ([self api]->LiGetEstimatedRttInfo(&rtt, &variance)) {
         latencyString = [NSString stringWithFormat:@"%u ms (variance: %u ms)", rtt, variance];
     }
     else {
@@ -178,15 +189,19 @@
         hostProcessingString = @"";
     }
     
+    // Only shown when the stream is not on the regular library copy
+    NSString* libraryCopyString = _slot != 0 ? [NSString stringWithFormat:@"\nLibrary copy: %c", 'A' + _slot] : @"";
+
     float interval = stats.endTime - stats.startTime;
-    return [NSString stringWithFormat:@"Video stream: %dx%d %.2f FPS (Codec: %@)\nFrames dropped by your network connection: %.2f%%\nAverage network latency: %@%@",
+    return [NSString stringWithFormat:@"Video stream: %dx%d %.2f FPS (Codec: %@)\nFrames dropped by your network connection: %.2f%%\nAverage network latency: %@%@%@",
             _config.width,
             _config.height,
             stats.totalFrames / interval,
             [_connection getActiveCodecName],
             stats.networkDroppedFrames / interval,
             latencyString,
-            hostProcessingString];
+            hostProcessingString,
+            libraryCopyString];
 }
 
 @end

@@ -8,16 +8,17 @@
 
 #import "LiApi.h"
 
-#if TARGET_OS_TV
-
 const LI_API LiApiA = LI_API_INITIALIZER;
 
-// Référence LiApiB depuis l'app pour que l'éditeur de liens charge toujours la
-// seconde copie de la lib : si ses symboles n'étaient pas masqués, le link
-// échouerait ici sur des symboles en double au lieu de passer inaperçu.
 const LI_API* LiApiForSlot(int slot)
 {
-    return slot == 0 ? &LiApiA : &LiApiB;
-}
-
+#if TARGET_OS_TV
+    // Référencer LiApiB ici fait aussi charger la seconde copie de la lib par
+    // l'éditeur de liens : si ses symboles n'étaient pas masqués, le link
+    // échouerait sur des symboles en double au lieu de passer inaperçu.
+    if (slot == 1) {
+        return &LiApiB;
+    }
 #endif
+    return &LiApiA;
+}

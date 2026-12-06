@@ -7,6 +7,7 @@
 //
 
 #import "VideoDecoderRenderer.h"
+#import "Connection.h"
 #import "StreamView.h"
 
 #include <libavcodec/avcodec.h>
@@ -35,6 +36,9 @@ extern int ff_isom_write_av1c(AVIOContext *pb, const uint8_t *buf, int size,
     
     CADisplayLink* _displayLink;
     BOOL framePacing;
+    
+    __weak Connection* _connection;
+    const LI_API* _api;
 }
 
 - (void)reinitializeDisplayLayer
@@ -85,12 +89,19 @@ extern int ff_isom_write_av1c(AVIOContext *pb, const uint8_t *buf, int size,
     _callbacks = callbacks;
     _streamAspectRatio = aspectRatio;
     framePacing = useFramePacing;
+    _api = &LiApiA;
     
     parameterSetBuffers = [[NSMutableArray alloc] init];
     
     [self reinitializeDisplayLayer];
     
     return self;
+}
+
+- (void)bindToConnection:(Connection*)connection api:(const LI_API*)api
+{
+    _connection = connection;
+    _api = api;
 }
 
 - (void)setupWithVideoFormat:(int)videoFormat width:(int)videoWidth height:(int)videoHeight frameRate:(int)frameRate
@@ -111,16 +122,13 @@ extern int ff_isom_write_av1c(AVIOContext *pb, const uint8_t *buf, int size,
     [_displayLink addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSDefaultRunLoopMode];
 }
 
-// TODO: Refactor this
-int DrSubmitDecodeUnit(PDECODE_UNIT decodeUnit);
-
 - (void)displayLinkCallback:(CADisplayLink *)sender
 {
     VIDEO_FRAME_HANDLE handle;
     PDECODE_UNIT du;
     
-    while (LiPollNextVideoFrame(&handle, &du)) {
-        LiCompleteVideoFrame(handle, DrSubmitDecodeUnit(du));
+    while (_api->LiPollNextVideoFrame(&handle, &du)) {
+        _api->LiCompleteVideoFrame(handle, [_connection submitDecodeUnit:du]);
         
         if (framePacing) {
             // Calculate the actual display refresh rate
@@ -132,7 +140,7 @@ int DrSubmitDecodeUnit(PDECODE_UNIT decodeUnit);
             if (displayRefreshRate >= frameRate * 0.9f) {
                 // Keep one pending frame to smooth out gaps due to
                 // network jitter at the cost of 1 frame of latency
-                if (LiGetPendingVideoFrames() == 1) {
+                if (_api->LiGetPendingVideoFrames() == 1) {
                     break;
                 }
             }
@@ -616,7 +624,7 @@ int DrSubmitDecodeUnit(PDECODE_UNIT decodeUnit);
 - (void)setHdrMode:(BOOL)enabled {
     SS_HDR_METADATA hdrMetadata;
     
-    BOOL hasMetadata = enabled && LiGetHdrMetadata(&hdrMetadata);
+    BOOL hasMetadata = enabled && _api->LiGetHdrMetadata(&hdrMetadata);
     BOOL metadataChanged = NO;
     
     if (hasMetadata && hdrMetadata.displayPrimaries[0].x != 0 && hdrMetadata.maxDisplayLuminance != 0) {
@@ -677,7 +685,7 @@ int DrSubmitDecodeUnit(PDECODE_UNIT decodeUnit);
     
     // If the metadata changed, request an IDR frame to re-create the CMVideoFormatDescription
     if (metadataChanged) {
-        LiRequestIdrFrame();
+        _api->LiRequestIdrFrame();
     }
 }
 

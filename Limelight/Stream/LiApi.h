@@ -60,10 +60,11 @@ typedef struct _LI_API {
 #define LI_API_INITIALIZER { LI_API_FUNCTIONS(LI_API_INIT_FIELD) }
 
 extern const LI_API LiApiA;
-extern const LI_API LiApiB;
+extern const LI_API LiApiB; // tvOS uniquement
 
-// Table de la copie associée à un emplacement d'écran partagé :
-// 0 = copie A (gauche, et mode normal), 1 = copie B (droite).
+// Table de la copie associée à un emplacement (slot) :
+// 0 = copie A (mode normal, et moitié gauche en écran partagé),
+// 1 = copie B (moitié droite), sur tvOS uniquement. Hors tvOS, renvoie toujours la copie A.
 const LI_API* LiApiForSlot(int slot);
 
 #ifdef __cplusplus

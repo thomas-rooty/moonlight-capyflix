@@ -138,6 +138,7 @@
 		FBDE86E619F82297001C18A8 /* UIAppView.m in Sources */ = {isa = PBXBuildFile; fileRef = FBDE86E519F82297001C18A8 /* UIAppView.m */; };
 		5B1200000000000000000003 /* libmoonlight-common-tv-b.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 5B1200000000000000000002 /* libmoonlight-common-tv-b.a */; };
 		5B1200000000000000000008 /* LiApi.m in Sources */ = {isa = PBXBuildFile; fileRef = 5B1200000000000000000007 /* LiApi.m */; };
+		5B1200000000000000000009 /* LiApi.m in Sources */ = {isa = PBXBuildFile; fileRef = 5B1200000000000000000007 /* LiApi.m */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -926,6 +927,7 @@
 				FB89463419F646E200339C8A /* Utils.m in Sources */,
 				FBDE86E619F82297001C18A8 /* UIAppView.m in Sources */,
 				FB89462F19F646E200339C8A /* Connection.m in Sources */,
+				5B1200000000000000000009 /* LiApi.m in Sources */,
 				FB9AFD321A7D867C00872C98 /* AppAssetRetriever.m in Sources */,
 				FB4678FF1A565DAC00377732 /* WakeOnLanManager.m in Sources */,
 				FB53E1431BE5DC4400CD6ECE /* IdManager.m in Sources */,
