@@ -32,7 +32,8 @@
 @property BOOL useFramePacing;
 @property NSData* serverCert;
 
-// Split screen only: the audio of this stream is received but not played
-@property BOOL audioOutputDisabled;
+// Split screen only (tvOS): the audio of this stream is played through the
+// split screen audio mixer, together with the audio of the other stream
+@property BOOL mixedAudioOutput;
 
 @end

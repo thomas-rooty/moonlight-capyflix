@@ -428,9 +428,9 @@
     CGFloat paneHeight = floor(bounds.size.height / SPLIT_PANE_COUNT);
 
     for (int i = 0; i < SPLIT_PANE_COUNT; i++) {
-        // Only one audio output device can be open at a time, so for now only
-        // the top stream is heard. Mixing both streams comes next.
-        _configs[i].audioOutputDisabled = (i != 0);
+        // Only one audio output device can be open at a time, so both streams
+        // play through the split screen audio mixer.
+        _configs[i].mixedAudioOutput = YES;
 
         CGRect frame = CGRectMake(bounds.origin.x, bounds.origin.y + i * paneHeight, bounds.size.width, paneHeight);
         SplitStreamPane* pane = [[SplitStreamPane alloc] initWithSlot:i

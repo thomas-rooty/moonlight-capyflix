@@ -8,6 +8,7 @@
 
 #import "Connection.h"
 #import "Utils.h"
+#import "SplitAudioMixer.h"
 
 #import <VideoToolbox/VideoToolbox.h>
 
@@ -68,7 +69,11 @@ static NSRecursiveLock* audioSetupLock;
     video_stats_t _lastVideoStats;
     NSLock* _videoStatsLock;
 
-    BOOL _audioOutputDisabled;
+    // Split screen only: this stream plays through the audio mixer shared by
+    // both streams instead of its own audio device
+    BOOL _mixedAudioOutput;
+    BOOL _mixerInputOpen;
+
     SDL_AudioDeviceID _audioDevice;
     OPUS_MULTISTREAM_CONFIGURATION _audioConfig;
     void* _audioBuffer;
@@ -255,11 +260,11 @@ static NSRecursiveLock* audioSetupLock;
     int err;
     SDL_AudioSpec want, have;
 
-    if (_audioOutputDisabled) {
-        // Nothing to open: the samples of this stream are dropped
-        Log(LOG_I, @"[%c] Audio output disabled for this stream", 'A' + _slot);
-        return 0;
+#if TARGET_OS_TV
+    if (_mixedAudioOutput) {
+        return [self openMixedAudioWithOpusConfig:opusConfig];
     }
+#endif
 
     if (SDL_InitSubSystem(SDL_INIT_AUDIO) < 0) {
         Log(LOG_E, @"Failed to initialize audio subsystem: %s\n", SDL_GetError());
@@ -309,13 +314,72 @@ static NSRecursiveLock* audioSetupLock;
     return 0;
 }
 
--(void) arCleanup
+#if TARGET_OS_TV
+// Split screen: same as above, except that the decoded sound goes to the
+// shared audio mixer instead of an audio device of our own.
+-(int) openMixedAudioWithOpusConfig:(POPUS_MULTISTREAM_CONFIGURATION)opusConfig
 {
-    if (_audioOutputDisabled) {
-        return;
+    int err;
+
+    _audioConfig = *opusConfig;
+    _audioFrameSize = opusConfig->samplesPerFrame * sizeof(short) * opusConfig->channelCount;
+    _audioBuffer = SDL_malloc(_audioFrameSize);
+    if (_audioBuffer == NULL) {
+        Log(LOG_E, @"[%c] Failed to allocate audio frame buffer", 'A' + _slot);
+        [self arCleanup];
+        return -1;
     }
 
+    _opusDecoder = opus_multistream_decoder_create(opusConfig->sampleRate,
+                                                   opusConfig->channelCount,
+                                                   opusConfig->streams,
+                                                   opusConfig->coupledStreams,
+                                                   opusConfig->mapping,
+                                                   &err);
+    if (_opusDecoder == NULL) {
+        Log(LOG_E, @"[%c] Failed to create Opus decoder", 'A' + _slot);
+        [self arCleanup];
+        return -1;
+    }
+
+    _mixerInputOpen = SplitAudioMixerOpenInput(_slot,
+                                               opusConfig->sampleRate,
+                                               opusConfig->channelCount,
+                                               opusConfig->samplesPerFrame);
+    if (!_mixerInputOpen) {
+        // Not fatal: better a silent stream than no stream at all
+        Log(LOG_E, @"[%c] Audio mixer input unavailable: this stream will be silent", 'A' + _slot);
+    }
+
+    return 0;
+}
+#endif
+
+-(void) arCleanup
+{
     [audioSetupLock lock];
+
+#if TARGET_OS_TV
+    if (_mixedAudioOutput) {
+        if (_mixerInputOpen) {
+            SplitAudioMixerCloseInput(_slot);
+            _mixerInputOpen = NO;
+        }
+
+        if (_opusDecoder != NULL) {
+            opus_multistream_decoder_destroy(_opusDecoder);
+            _opusDecoder = NULL;
+        }
+
+        if (_audioBuffer != NULL) {
+            SDL_free(_audioBuffer);
+            _audioBuffer = NULL;
+        }
+
+        [audioSetupLock unlock];
+        return;
+    }
+#endif
 
     if (_opusDecoder != NULL) {
         opus_multistream_decoder_destroy(_opusDecoder);
@@ -341,9 +405,26 @@ static NSRecursiveLock* audioSetupLock;
 {
     int decodeLen;
 
-    if (_audioOutputDisabled) {
+#if TARGET_OS_TV
+    if (_mixedAudioOutput) {
+        if (!_mixerInputOpen) {
+            return;
+        }
+
+        // Same rule as below: don't add to a queue that is already too long
+        if (_api->LiGetPendingAudioDuration() > 30) {
+            return;
+        }
+
+        decodeLen = opus_multistream_decode(_opusDecoder, (unsigned char *)sampleData, sampleLength,
+                                            (short*)_audioBuffer, _audioConfig.samplesPerFrame, 0);
+        if (decodeLen > 0) {
+            // The mixer provides the backpressure on its own queue
+            SplitAudioMixerWrite(_slot, (const short*)_audioBuffer, decodeLen);
+        }
         return;
     }
+#endif
 
     // Don't queue if there's already more than 30 ms of audio data waiting
     // in Moonlight's audio queue.
@@ -644,7 +725,7 @@ DEFINE_SLOT_CALLBACKS(1)
 
     _renderer = myRenderer;
     _callbacks = callbacks;
-    _audioOutputDisabled = config.audioOutputDisabled;
+    _mixedAudioOutput = config.mixedAudioOutput;
 
     // The renderer pulls its frames from the same library copy as this connection
     [_renderer bindToConnection:self api:_api];
