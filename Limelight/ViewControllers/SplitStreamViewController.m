@@ -2,7 +2,8 @@
 //  SplitStreamViewController.m
 //  Moonlight
 //
-//  Écran partagé (tvOS uniquement) : deux streams côte à côte, un par PC.
+//  Écran partagé (tvOS uniquement) : deux streams l'un au-dessus de l'autre,
+//  un par PC, chacun sur toute la largeur de l'écran.
 //
 
 #import "SplitStreamViewController.h"
@@ -17,8 +18,8 @@
 
 #define SPLIT_PANE_COUNT 2
 
-// Débit maximum de chaque stream en écran partagé, en kbps
-#define SPLIT_MAX_BITRATE_KBPS 20000
+// Débit minimum de chaque stream en écran partagé, en kbps
+#define SPLIT_MIN_BITRATE_KBPS 500
 
 #pragma mark - Une moitié d'écran
 
@@ -357,25 +358,36 @@
 
 + (void)applySplitProfileToConfig:(StreamConfiguration*)config
 {
-    // Each half of a 4K screen is 1920 pixels wide, so there is nothing to
-    // gain above 1080p. Lower resolutions chosen by the user are kept.
-    if (config.width > 1920 || config.height > 1080) {
-        config.width = 1920;
-        config.height = 1080;
+    // The streams are stacked, each one as wide as the screen and half its
+    // height (32:9 on a 16:9 TV). The host renders exactly that shape, so the
+    // picture fills its half without black bars and without being stretched.
+    CGSize screenSize = [UIScreen mainScreen].bounds.size;
+    if (screenSize.width <= 0 || screenSize.height <= 0) {
+        screenSize = CGSizeMake(1920, 1080);
     }
+
+    // The width is the one of the resolution chosen by the user (1280, 1920,
+    // 2560 or 3840), and the height follows from the shape of half a screen.
+    int width = config.width;
+    int height = (int)lround(width * (screenSize.height / SPLIT_PANE_COUNT) / screenSize.width);
+
+    // Video encoders need even dimensions
+    config.width = width & ~1;
+    config.height = height & ~1;
 
     if (config.frameRate > 60) {
         config.frameRate = 60;
     }
 
-    if (config.bitRate > SPLIT_MAX_BITRATE_KBPS) {
-        config.bitRate = SPLIT_MAX_BITRATE_KBPS;
-    }
+    // Each stream has half the pixels of a full screen picture of that width,
+    // so it gets half the bitrate: both streams together use the bitrate
+    // chosen by the user.
+    config.bitRate = MAX(config.bitRate / SPLIT_PANE_COUNT, SPLIT_MIN_BITRATE_KBPS);
 
     // Both streams end up on the same output: keep them in stereo
     config.audioConfiguration = AUDIO_CONFIGURATION_STEREO;
 
-    // No HDR: the display mode is shared by both halves
+    // No HDR: the display mode is shared by both streams
     config.supportedVideoFormats &= ~VIDEO_FORMAT_MASK_10BIT;
 
     // The controllers are plugged into the PCs, so don't announce any to the host
@@ -413,14 +425,14 @@
     BOOL showStats = [[[DataManager alloc] init] getSettings].statsOverlay;
 
     CGRect bounds = self.view.bounds;
-    CGFloat paneWidth = floor(bounds.size.width / SPLIT_PANE_COUNT);
+    CGFloat paneHeight = floor(bounds.size.height / SPLIT_PANE_COUNT);
 
     for (int i = 0; i < SPLIT_PANE_COUNT; i++) {
         // Only one audio output device can be open at a time, so for now only
-        // the left stream is heard. Mixing both streams comes next.
+        // the top stream is heard. Mixing both streams comes next.
         _configs[i].audioOutputDisabled = (i != 0);
 
-        CGRect frame = CGRectMake(bounds.origin.x + i * paneWidth, bounds.origin.y, paneWidth, bounds.size.height);
+        CGRect frame = CGRectMake(bounds.origin.x, bounds.origin.y + i * paneHeight, bounds.size.width, paneHeight);
         SplitStreamPane* pane = [[SplitStreamPane alloc] initWithSlot:i
                                                                config:_configs[i]
                                                                  name:_names[i]
@@ -469,7 +481,7 @@
                                                  name:UIApplicationDidEnterBackgroundNotification
                                                object:nil];
 
-    // The two streams are launched one after the other (left, then right), so
+    // The two streams are launched one after the other (top, then bottom), so
     // their logs don't interleave during the launch. Each connection then runs
     // on its own threads.
     _launchQueue = [[NSOperationQueue alloc] init];

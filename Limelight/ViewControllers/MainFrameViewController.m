@@ -870,48 +870,48 @@ static NSMutableSet* hostList;
 
 #if TARGET_OS_TV
 // Debug entry point of the split screen mode, until it gets its own UI: the
-// clicked app is streamed on the left half, and the right half shows the other
+// clicked app is streamed on the top half, and the bottom half shows the other
 // paired PC that is online (the first one by name), running the app of the
 // same name if it has one, or else its Desktop.
-- (void) startDebugSplitScreenWithApp:(TemporaryApp*)leftApp {
-    TemporaryHost* rightHost = nil;
+- (void) startDebugSplitScreenWithApp:(TemporaryApp*)topApp {
+    TemporaryHost* bottomHost = nil;
     @synchronized (hostList) {
         NSArray* sortedHosts = [[hostList allObjects] sortedArrayUsingSelector:@selector(compareName:)];
         for (TemporaryHost* host in sortedHosts) {
-            if (host != leftApp.host &&
+            if (host != topApp.host &&
                 host.pairState == PairStatePaired &&
                 host.state == StateOnline &&
                 host.activeAddress != nil) {
-                rightHost = host;
+                bottomHost = host;
                 break;
             }
         }
     }
     
     NSString* error = nil;
-    TemporaryApp* rightApp = nil;
-    if (rightHost == nil) {
+    TemporaryApp* bottomApp = nil;
+    if (bottomHost == nil) {
         error = @"Split screen needs a second paired PC that is online.";
     }
     else {
         TemporaryApp* desktopApp = nil;
-        for (TemporaryApp* candidate in rightHost.appList) {
+        for (TemporaryApp* candidate in bottomHost.appList) {
             if (candidate.name == nil) {
                 continue;
             }
-            if (leftApp.name != nil && [candidate.name caseInsensitiveCompare:leftApp.name] == NSOrderedSame) {
-                rightApp = candidate;
+            if (topApp.name != nil && [candidate.name caseInsensitiveCompare:topApp.name] == NSOrderedSame) {
+                bottomApp = candidate;
                 break;
             }
             if ([candidate.name caseInsensitiveCompare:@"Desktop"] == NSOrderedSame) {
                 desktopApp = candidate;
             }
         }
-        if (rightApp == nil) {
-            rightApp = desktopApp;
+        if (bottomApp == nil) {
+            bottomApp = desktopApp;
         }
-        if (rightApp == nil) {
-            error = [NSString stringWithFormat:@"No \"%@\" or \"Desktop\" app is known for %@. Open the app list of that PC once, then try again.", leftApp.name, rightHost.name];
+        if (bottomApp == nil) {
+            error = [NSString stringWithFormat:@"No \"%@\" or \"Desktop\" app is known for %@. Open the app list of that PC once, then try again.", topApp.name, bottomHost.name];
         }
     }
     
@@ -927,7 +927,7 @@ static NSMutableSet* hostList;
     
     NSMutableArray<StreamConfiguration*>* configs = [[NSMutableArray alloc] init];
     NSMutableArray<NSString*>* names = [[NSMutableArray alloc] init];
-    for (TemporaryApp* app in @[leftApp, rightApp]) {
+    for (TemporaryApp* app in @[topApp, bottomApp]) {
         // Start from the regular stream configuration of this app, then
         // adapt it to half a screen
         [self prepareToStreamApp:app];
@@ -937,7 +937,7 @@ static NSMutableSet* hostList;
     }
     _streamConfig = nil;
     
-    Log(LOG_I, @"Split screen: left = %@, right = %@", names[0], names[1]);
+    Log(LOG_I, @"Split screen: top = %@, bottom = %@", names[0], names[1]);
     
     SplitStreamViewController* splitFrame = [[SplitStreamViewController alloc] initWithConfigs:configs names:names];
     [self.navigationController pushViewController:splitFrame animated:YES];
