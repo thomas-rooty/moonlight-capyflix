@@ -136,6 +136,8 @@
 		FBD349621A0089F6002D2A60 /* DataManager.m in Sources */ = {isa = PBXBuildFile; fileRef = FBD349611A0089F6002D2A60 /* DataManager.m */; };
 		FBDE86E019F7A837001C18A8 /* UIComputerView.m in Sources */ = {isa = PBXBuildFile; fileRef = FBDE86DF19F7A837001C18A8 /* UIComputerView.m */; };
 		FBDE86E619F82297001C18A8 /* UIAppView.m in Sources */ = {isa = PBXBuildFile; fileRef = FBDE86E519F82297001C18A8 /* UIAppView.m */; };
+		5B1200000000000000000003 /* libmoonlight-common-tv-b.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 5B1200000000000000000002 /* libmoonlight-common-tv-b.a */; };
+		5B1200000000000000000008 /* LiApi.m in Sources */ = {isa = PBXBuildFile; fileRef = 5B1200000000000000000007 /* LiApi.m */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -166,6 +168,20 @@
 			proxyType = 1;
 			remoteGlobalIDString = FB1A67EE21324EE300507771;
 			remoteInfo = "moonlight-common-tv";
+		};
+		5B1200000000000000000001 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 98AB2E7F1CAD46830089BB98 /* moonlight-common.xcodeproj */;
+			proxyType = 2;
+			remoteGlobalIDString = 5B1100000000000000000004;
+			remoteInfo = "moonlight-common-tv-b";
+		};
+		5B1200000000000000000004 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 98AB2E7F1CAD46830089BB98 /* moonlight-common.xcodeproj */;
+			proxyType = 1;
+			remoteGlobalIDString = 5B1100000000000000000001;
+			remoteInfo = "moonlight-common-tv-b";
 		};
 /* End PBXContainerItemProxy section */
 
@@ -320,6 +336,8 @@
 		FBDE86DF19F7A837001C18A8 /* UIComputerView.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = UIComputerView.m; sourceTree = "<group>"; };
 		FBDE86E419F82297001C18A8 /* UIAppView.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = UIAppView.h; sourceTree = "<group>"; };
 		FBDE86E519F82297001C18A8 /* UIAppView.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = UIAppView.m; sourceTree = "<group>"; };
+		5B1200000000000000000006 /* LiApi.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = LiApi.h; sourceTree = "<group>"; };
+		5B1200000000000000000007 /* LiApi.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = LiApi.m; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -328,6 +346,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				9865DC30213260B40005B9B9 /* libmoonlight-common-tv.a in Frameworks */,
+				5B1200000000000000000003 /* libmoonlight-common-tv-b.a in Frameworks */,
 				9865DC3C2132922E0005B9B9 /* GameController.framework in Frameworks */,
 				98882A0D2AF60FA000C5A11C /* libavformat.a in Frameworks */,
 				98882A0E2AF60FA300C5A11C /* libavutil.a in Frameworks */,
@@ -378,6 +397,7 @@
 			children = (
 				98AB2E841CAD46840089BB98 /* libmoonlight-common.a */,
 				FB1A68152132509400507771 /* libmoonlight-common-tv.a */,
+				5B1200000000000000000002 /* libmoonlight-common-tv-b.a */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -551,6 +571,8 @@
 				FB89461C19F646E200339C8A /* VideoDecoderRenderer.h */,
 				FB89461D19F646E200339C8A /* VideoDecoderRenderer.m */,
 				9803CCAB254F9EAF00EE185E /* ConnectionCallbacks.h */,
+				5B1200000000000000000006 /* LiApi.h */,
+				5B1200000000000000000007 /* LiApi.m */,
 			);
 			path = Stream;
 			sourceTree = "<group>";
@@ -700,6 +722,7 @@
 			);
 			dependencies = (
 				FB1A68172132509800507771 /* PBXTargetDependency */,
+				5B1200000000000000000005 /* PBXTargetDependency */,
 			);
 			name = "Moonlight TV";
 			packageProductDependencies = (
@@ -799,6 +822,13 @@
 			remoteRef = FB1A68142132509400507771 /* PBXContainerItemProxy */;
 			sourceTree = BUILT_PRODUCTS_DIR;
 		};
+		5B1200000000000000000002 /* libmoonlight-common-tv-b.a */ = {
+			isa = PBXReferenceProxy;
+			fileType = archive.ar;
+			path = "libmoonlight-common-tv-b.a";
+			remoteRef = 5B1200000000000000000001 /* PBXContainerItemProxy */;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
 /* End PBXReferenceProxy section */
 
 /* Begin PBXResourcesBuildPhase section */
@@ -874,6 +904,7 @@
 				FB1A67AF213245C500507771 /* IdManager.m in Sources */,
 				988FCD42293B091B003050E2 /* KeyboardInputField.m in Sources */,
 				FB1A67A3213245BD00507771 /* Connection.m in Sources */,
+				5B1200000000000000000008 /* LiApi.m in Sources */,
 				FB1A67A5213245BD00507771 /* StreamConfiguration.m in Sources */,
 				FB1A67A7213245BD00507771 /* StreamManager.m in Sources */,
 				FB1A67A9213245BD00507771 /* VideoDecoderRenderer.m in Sources */,
@@ -949,6 +980,11 @@
 			isa = PBXTargetDependency;
 			name = "moonlight-common-tv";
 			targetProxy = FB1A68162132509800507771 /* PBXContainerItemProxy */;
+		};
+		5B1200000000000000000005 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = "moonlight-common-tv-b";
+			targetProxy = 5B1200000000000000000004 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
