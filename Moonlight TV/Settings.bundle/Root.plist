@@ -256,23 +256,61 @@
 		</dict>
 		<dict>
 			<key>Type</key>
-			<string>PSToggleSwitchSpecifier</string>
+			<string>PSGroupSpecifier</string>
 			<key>Title</key>
-			<string>Debug: Use Second Stream Library</string>
-			<key>Key</key>
-			<string>debugUseLibB</string>
-			<key>DefaultValue</key>
-			<false/>
+			<string>Split Screen</string>
 		</dict>
 		<dict>
 			<key>Type</key>
-			<string>PSToggleSwitchSpecifier</string>
+			<string>PSMultiValueSpecifier</string>
 			<key>Title</key>
-			<string>Debug: Split Screen With Second PC</string>
+			<string>Top Stream Volume</string>
 			<key>Key</key>
-			<string>debugSplitScreen</string>
+			<string>splitTopVolume</string>
 			<key>DefaultValue</key>
-			<false/>
+			<string>100</string>
+			<key>Values</key>
+			<array>
+				<string>100</string>
+				<string>75</string>
+				<string>50</string>
+				<string>25</string>
+				<string>0</string>
+			</array>
+			<key>Titles</key>
+			<array>
+				<string>100%</string>
+				<string>75%</string>
+				<string>50%</string>
+				<string>25%</string>
+				<string>Muted</string>
+			</array>
+		</dict>
+		<dict>
+			<key>Type</key>
+			<string>PSMultiValueSpecifier</string>
+			<key>Title</key>
+			<string>Bottom Stream Volume</string>
+			<key>Key</key>
+			<string>splitBottomVolume</string>
+			<key>DefaultValue</key>
+			<string>100</string>
+			<key>Values</key>
+			<array>
+				<string>100</string>
+				<string>75</string>
+				<string>50</string>
+				<string>25</string>
+				<string>0</string>
+			</array>
+			<key>Titles</key>
+			<array>
+				<string>100%</string>
+				<string>75%</string>
+				<string>50%</string>
+				<string>25%</string>
+				<string>Muted</string>
+			</array>
 		</dict>
 	</array>
 </dict>

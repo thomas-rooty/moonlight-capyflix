@@ -38,7 +38,9 @@ void SplitAudioMixerCloseInput(int input);
 void SplitAudioMixerWrite(int input, const short* samples, int frameCount);
 
 // Change le volume d'une entrée (0.0 = muet, 1.0 = volume d'origine). Le
-// changement est appliqué progressivement sur quelques millisecondes.
+// changement est appliqué progressivement sur quelques millisecondes, et il
+// est conservé quand l'entrée est fermée : il peut donc être réglé avant le
+// démarrage d'un stream.
 void SplitAudioMixerSetGain(int input, float gain);
 
 #endif

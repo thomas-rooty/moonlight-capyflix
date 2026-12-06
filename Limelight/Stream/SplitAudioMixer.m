@@ -70,6 +70,13 @@ static int openInputCount;
 // How much the gain of an input moves towards its target for each frame
 static float gainStepPerFrame;
 
+// The gain chosen for each input. It is kept while the input is closed, so it
+// can be set before a stream starts.
+static float configuredGain[SPLIT_AUDIO_MIXER_INPUT_COUNT] = {
+    SPLIT_AUDIO_MIXER_DEFAULT_GAIN,
+    SPLIT_AUDIO_MIXER_DEFAULT_GAIN
+};
+
 static short ClampSample(float value)
 {
     if (value > 32767.0f) {
@@ -231,7 +238,7 @@ bool SplitAudioMixerOpenInput(int input, int sampleRate, int channelCount, int s
     inputs[input].maxPendingFrames = maxPendingFrames;
     // Start silent and fade in, which avoids a click
     inputs[input].gain = 0.0f;
-    inputs[input].targetGain = SPLIT_AUDIO_MIXER_DEFAULT_GAIN;
+    inputs[input].targetGain = configuredGain[input];
     inputs[input].active = true;
     pthread_mutex_unlock(&dataLock);
 
@@ -354,6 +361,7 @@ void SplitAudioMixerSetGain(int input, float gain)
     }
 
     pthread_mutex_lock(&dataLock);
+    configuredGain[input] = gain;
     inputs[input].targetGain = gain;
     pthread_mutex_unlock(&dataLock);
 }

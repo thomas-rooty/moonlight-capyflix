@@ -13,6 +13,11 @@
 #import "StreamManager.h"
 #import "DataManager.h"
 #import "TemporarySettings.h"
+#import "SplitAudioMixer.h"
+
+#import <AVFoundation/AVDisplayCriteria.h>
+#import <AVKit/AVDisplayManager.h>
+#import <AVKit/UIWindow.h>
 
 #include <Limelight.h>
 
@@ -20,6 +25,14 @@
 
 // Débit minimum de chaque stream en écran partagé, en kbps
 #define SPLIT_MIN_BITRATE_KBPS 500
+
+// Réglages tvOS (Settings.bundle) : volume de chaque stream, en pourcentage
+static NSString* const kSplitVolumeKeys[SPLIT_PANE_COUNT] = { @"splitTopVolume", @"splitBottomVolume" };
+
+// Same private initializer as the one used by the regular stream screen
+@interface AVDisplayCriteria()
+- (id)initWithRefreshRate:(float)arg1 videoDynamicRange:(int)arg2;
+@end
 
 #pragma mark - Une moitié d'écran
 
@@ -30,6 +43,9 @@
 
 @property (nonatomic, readonly) UIView* view;
 
+// YES once the stream has failed or ended on its own, until it is restarted
+@property (nonatomic, readonly) BOOL ended;
+
 - (instancetype)initWithSlot:(int)slot
                       config:(StreamConfiguration*)config
                         name:(NSString*)name
@@ -37,7 +53,9 @@
                    showStats:(BOOL)showStats;
 
 - (void)startOnQueue:(NSOperationQueue*)queue;
+- (void)restartOnQueue:(NSOperationQueue*)queue;
 - (void)stop;
+- (void)setStatsVisible:(BOOL)visible;
 
 @end
 
@@ -47,6 +65,7 @@
     StreamConfiguration* _config;
     NSString* _name;
     BOOL _showStats;
+    BOOL _connected;
     BOOL _stopped;
 
     UIView* _videoView;
@@ -76,12 +95,7 @@
     _view.backgroundColor = [UIColor blackColor];
     _view.clipsToBounds = YES;
 
-    // The video layer is added to this view by the renderer. It must have its
-    // final size now, because the renderer sizes its layer when it is created.
-    _videoView = [[UIView alloc] initWithFrame:_view.bounds];
-    _videoView.backgroundColor = [UIColor blackColor];
-    _videoView.userInteractionEnabled = NO;
-    [_view addSubview:_videoView];
+    [self createVideoView];
 
     _spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleWhiteLarge];
     _spinner.center = CGPointMake(CGRectGetMidX(_view.bounds), CGRectGetMidY(_view.bounds) - 80);
@@ -109,6 +123,21 @@
     return self;
 }
 
+// The video layer is added to this view by the renderer. It must have its
+// final size before the stream starts, because the renderer sizes its layer
+// when it is created. Each stream gets a fresh view, so the layer of a
+// previous stream never stays behind.
+- (void)createVideoView
+{
+    [_videoView removeFromSuperview];
+
+    _videoView = [[UIView alloc] initWithFrame:_view.bounds];
+    _videoView.backgroundColor = [UIColor blackColor];
+    _videoView.userInteractionEnabled = NO;
+    [_view insertSubview:_videoView atIndex:0];
+}
+
+// Must be called on the main thread
 - (void)startOnQueue:(NSOperationQueue*)queue
 {
     Log(LOG_I, @"[%c] Split screen: starting %@ (%dx%d, %d FPS, %d kbps)",
@@ -119,6 +148,27 @@
                                    connectionCallbacks:self
                                                   slot:_slot];
     [queue addOperation:_streamMan];
+}
+
+// Starts the stream again after it failed or ended on its own.
+// Must be called on the main thread.
+- (void)restartOnQueue:(NSOperationQueue*)queue
+{
+    if (_stopped || !_ended) {
+        return;
+    }
+
+    Log(LOG_I, @"[%c] Split screen: reconnecting %@", _tag, _name);
+
+    _ended = NO;
+    _connected = NO;
+
+    [self createVideoView];
+    [_spinner startAnimating];
+    _statusLabel.backgroundColor = [UIColor clearColor];
+    [self showStatus:[NSString stringWithFormat:@"Reconnecting to %@...", _name]];
+
+    [self startOnQueue:queue];
 }
 
 // Must be called on the main thread
@@ -147,9 +197,11 @@
     // This is called on a thread of the library. Everything is done on the main
     // thread, the only one that touches the stream manager and the views.
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (self->_stopped) {
+        if (self->_stopped || self->_ended) {
             return;
         }
+        self->_ended = YES;
+        self->_connected = NO;
 
         [self->_streamMan stopStream];
 
@@ -160,8 +212,37 @@
 
         // Dim the last picture so the message can be read over it
         self->_statusLabel.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.7];
-        [self showStatus:[NSString stringWithFormat:@"%@\n\n%@", self->_name, message]];
+        [self showStatus:[NSString stringWithFormat:@"%@\n\n%@\n\nPress Select on the remote to reconnect.", self->_name, message]];
     });
+}
+
+// Must be called on the main thread
+- (void)setStatsVisible:(BOOL)visible
+{
+    _showStats = visible;
+
+    if (!visible) {
+        [_statsTimer invalidate];
+        _statsTimer = nil;
+        _statsLabel.hidden = YES;
+    }
+    else if (_connected) {
+        [self startStatsTimer];
+        [self updateStats];
+    }
+}
+
+// Must be called on the main thread
+- (void)startStatsTimer
+{
+    if (_statsTimer != nil) {
+        return;
+    }
+
+    __weak SplitStreamPane* weakSelf = self;
+    _statsTimer = [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES block:^(NSTimer* timer) {
+        [weakSelf updateStats];
+    }];
 }
 
 // Must be called on the main thread
@@ -202,7 +283,7 @@
 
 - (void)updateStats
 {
-    if (_stopped || _streamMan == nil) {
+    if (_stopped || !_connected || !_showStats || _streamMan == nil) {
         return;
     }
 
@@ -219,18 +300,16 @@
     Log(LOG_I, @"[%c] Connection started", _tag);
 
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (self->_stopped) {
+        if (self->_stopped || self->_ended) {
             return;
         }
+        self->_connected = YES;
 
         // The spinner keeps spinning until the first picture hides it
         [self showStatus:nil];
 
-        if (self->_showStats && self->_statsTimer == nil) {
-            __weak SplitStreamPane* weakSelf = self;
-            self->_statsTimer = [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES block:^(NSTimer* timer) {
-                [weakSelf updateStats];
-            }];
+        if (self->_showStats) {
+            [self startStatsTimer];
         }
     });
 }
@@ -271,7 +350,7 @@
 
     NSString* text = [NSString stringWithFormat:@"%@\n%s in progress...", _name, stageName];
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (!self->_stopped) {
+        if (!self->_stopped && !self->_ended) {
             [self showStatus:text];
         }
     });
@@ -299,13 +378,9 @@
 {
     Log(LOG_W, @"[%c] Connection status update: %d", _tag, status);
 
-    // The stats overlay takes precedence over this warning
-    if (_showStats) {
-        return;
-    }
-
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (self->_stopped) {
+        // The stats overlay takes precedence over this warning
+        if (self->_stopped || self->_ended || self->_showStats) {
             return;
         }
         [self showOverlay:status == CONN_STATUS_POOR ? @"Poor connection to PC" : nil];
@@ -353,6 +428,7 @@
     NSMutableArray<SplitStreamPane*>* _panes;
     NSOperationQueue* _launchQueue;
     UILabel* _tipLabel;
+    BOOL _showStats;
     BOOL _stopped;
 }
 
@@ -422,28 +498,39 @@
         return;
     }
 
-    BOOL showStats = [[[DataManager alloc] init] getSettings].statsOverlay;
+    // Reading the settings also registers the default values of the tvOS
+    // settings, which the volumes below rely on.
+    _showStats = [[[DataManager alloc] init] getSettings].statsOverlay;
 
     CGRect bounds = self.view.bounds;
     CGFloat paneHeight = floor(bounds.size.height / SPLIT_PANE_COUNT);
+    int frameRate = 0;
 
     for (int i = 0; i < SPLIT_PANE_COUNT; i++) {
         // Only one audio output device can be open at a time, so both streams
         // play through the split screen audio mixer.
         _configs[i].mixedAudioOutput = YES;
 
+        // Volume of this stream, from the tvOS settings
+        NSInteger volume = [[NSUserDefaults standardUserDefaults] integerForKey:kSplitVolumeKeys[i]];
+        volume = MAX(0, MIN(volume, 100));
+        SplitAudioMixerSetGain(i, SPLIT_AUDIO_MIXER_DEFAULT_GAIN * volume / 100.0f);
+        Log(LOG_I, @"[%c] Split screen: volume %d%%", 'A' + i, (int)volume);
+
+        frameRate = MAX(frameRate, _configs[i].frameRate);
+
         CGRect frame = CGRectMake(bounds.origin.x, bounds.origin.y + i * paneHeight, bounds.size.width, paneHeight);
         SplitStreamPane* pane = [[SplitStreamPane alloc] initWithSlot:i
                                                                config:_configs[i]
                                                                  name:_names[i]
                                                                 frame:frame
-                                                            showStats:showStats];
+                                                            showStats:_showStats];
         [_panes addObject:pane];
         [self.view addSubview:pane.view];
     }
 
     _tipLabel = [[UILabel alloc] init];
-    _tipLabel.text = @"Tip: Press Menu or Play/Pause on the Apple TV Remote to leave split screen";
+    _tipLabel.text = @"Menu: leave split screen  -  Play/Pause: show or hide statistics";
     _tipLabel.textColor = [UIColor whiteColor];
     _tipLabel.textAlignment = NSTextAlignmentCenter;
     _tipLabel.font = [UIFont systemFontOfSize:24];
@@ -459,13 +546,17 @@
         }
     });
 
-    UITapGestureRecognizer* menuRecognizer = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(exitRequested:)];
+    UITapGestureRecognizer* menuRecognizer = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(menuPressed:)];
     menuRecognizer.allowedPressTypes = @[@(UIPressTypeMenu)];
     [self.view addGestureRecognizer:menuRecognizer];
 
-    UITapGestureRecognizer* playPauseRecognizer = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(exitRequested:)];
+    UITapGestureRecognizer* playPauseRecognizer = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(playPausePressed:)];
     playPauseRecognizer.allowedPressTypes = @[@(UIPressTypePlayPause)];
     [self.view addGestureRecognizer:playPauseRecognizer];
+
+    UITapGestureRecognizer* selectRecognizer = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(selectPressed:)];
+    selectRecognizer.allowedPressTypes = @[@(UIPressTypeSelect)];
+    [self.view addGestureRecognizer:selectRecognizer];
 
     // The main frame keeps its own Menu recognizer on the navigation controller's
     // view (it goes back to the host list). Ours must win while we are on screen.
@@ -480,6 +571,9 @@
                                              selector:@selector(applicationDidEnterBackground:)
                                                  name:UIApplicationDidEnterBackgroundNotification
                                                object:nil];
+
+    // Ask for a display mode that matches the streams, as a regular stream does
+    [self updatePreferredDisplayModeForFrameRate:frameRate];
 
     // The two streams are launched one after the other (top, then bottom), so
     // their logs don't interleave during the launch. Each connection then runs
@@ -504,12 +598,35 @@
     [self becomeFirstResponder];
 }
 
+// frameRate > 0 asks for an SDR mode at that refresh rate (tvOS only switches
+// if the user allowed it in its settings); 0 goes back to the default mode.
+- (void)updatePreferredDisplayModeForFrameRate:(int)frameRate
+{
+    if (@available(tvOS 11.2, *)) {
+        UIWindow* window = [[[UIApplication sharedApplication] delegate] window];
+        AVDisplayManager* displayManager = [window avDisplayManager];
+
+        if (frameRate > 0) {
+            // 0 is SDR: HDR is never requested in split screen
+            AVDisplayCriteria* displayCriteria = [[AVDisplayCriteria alloc] initWithRefreshRate:(float)frameRate
+                                                                              videoDynamicRange:0];
+            displayManager.preferredDisplayCriteria = displayCriteria;
+        }
+        else {
+            displayManager.preferredDisplayCriteria = nil;
+        }
+    }
+}
+
 - (void)stopStreams
 {
     if (_stopped) {
         return;
     }
     _stopped = YES;
+
+    // Reset display mode back to default
+    [self updatePreferredDisplayModeForFrameRate:0];
 
     [UIApplication sharedApplication].idleTimerDisabled = NO;
     [[NSNotificationCenter defaultCenter] removeObserver:self];
@@ -535,16 +652,78 @@
     [self.navigationController popToRootViewControllerAnimated:YES];
 }
 
-- (void)exitRequested:(id)sender
+- (BOOL)anyStreamRunning
 {
-    Log(LOG_I, @"Remote button pressed -- leaving split screen");
-    [self returnToMainFrame];
+    for (SplitStreamPane* pane in _panes) {
+        if (!pane.ended) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
+// Menu leaves the split screen, after a confirmation while a stream is running:
+// a single press must not end two game sessions by accident.
+- (void)menuPressed:(id)sender
+{
+    if (_stopped) {
+        return;
+    }
+
+    if (![self anyStreamRunning]) {
+        Log(LOG_I, @"Menu pressed with no stream running -- leaving split screen");
+        [self returnToMainFrame];
+        return;
+    }
+
+    UIAlertController* alert = [UIAlertController alertControllerWithTitle:@"Leave Split Screen?"
+                                                                   message:@"Both streams will be disconnected. The games keep running on the PCs."
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Leave" style:UIAlertActionStyleDestructive handler:^(UIAlertAction* action) {
+        Log(LOG_I, @"Leaving split screen");
+        [self returnToMainFrame];
+    }]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Stay" style:UIAlertActionStyleCancel handler:^(UIAlertAction* action) {
+        // Make sure the presses of the remote come back to us
+        [self becomeFirstResponder];
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+// Play/Pause shows or hides the statistics of both streams
+- (void)playPausePressed:(id)sender
+{
+    if (_stopped) {
+        return;
+    }
+
+    _showStats = !_showStats;
+    for (SplitStreamPane* pane in _panes) {
+        [pane setStatsVisible:_showStats];
+    }
+}
+
+// Select reconnects the streams that failed or ended on their own
+- (void)selectPressed:(id)sender
+{
+    if (_stopped) {
+        return;
+    }
+
+    for (SplitStreamPane* pane in _panes) {
+        [pane restartOnQueue:_launchQueue];
+    }
 }
 
 // This fires when the home button is pressed
 - (void)applicationDidEnterBackground:(NSNotification*)notification
 {
     Log(LOG_I, @"Leaving split screen immediately for backgrounding");
+
+    // The confirmation may be on screen
+    if (self.presentedViewController != nil) {
+        [self dismissViewControllerAnimated:NO completion:nil];
+    }
     [self returnToMainFrame];
 }
 

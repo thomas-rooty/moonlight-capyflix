@@ -151,21 +151,9 @@
     _tipLabel.textAlignment = NSTextAlignmentCenter;
     _tipLabel.center = CGPointMake(self.view.frame.size.width / 2, self.view.frame.size.height * 0.9);
     
-    int slot = 0;
-#if TARGET_OS_TV
-    // Debug setting: run this stream on the second copy of moonlight-common-c,
-    // to check that copy on its own before both are used side by side. Input is
-    // not sent to the host in this mode, since it always goes through the first copy.
-    if ([[NSUserDefaults standardUserDefaults] boolForKey:@"debugUseLibB"]) {
-        Log(LOG_I, @"[B] Debug setting enabled: streaming through the second library copy");
-        slot = 1;
-    }
-#endif
-    
     _streamMan = [[StreamManager alloc] initWithConfig:self.streamConfig
                                             renderView:_streamView
-                                   connectionCallbacks:self
-                                                  slot:slot];
+                                   connectionCallbacks:self];
     NSOperationQueue* opQueue = [[NSOperationQueue alloc] init];
     [opQueue addOperation:_streamMan];
     

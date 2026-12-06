@@ -56,6 +56,10 @@
     bool _background;
 #if TARGET_OS_TV
     UITapGestureRecognizer* _menuRecognizer;
+
+    // The app chosen for the top half of the split screen, while the app of
+    // the bottom half has not been chosen yet
+    TemporaryApp* _splitScreenTopApp;
 #endif
 }
 static NSMutableSet* hostList;
@@ -830,6 +834,10 @@ static NSMutableSet* hostList;
         }]];
     }
     
+#if TARGET_OS_TV
+    [self addSplitScreenActionsToAlert:alertController forApp:app];
+#endif
+
     [alertController addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
 
     // these two lines are required for iPad support of UIAlertSheet
@@ -851,12 +859,6 @@ static NSMutableSet* hostList;
         // before we call prepareToStreamApp.
         [[self revealViewController] revealToggleAnimated:NO];
     }
-#else
-    // Debug setting: start a split screen session instead of a regular stream
-    if ([[NSUserDefaults standardUserDefaults] boolForKey:@"debugSplitScreen"]) {
-        [self startDebugSplitScreenWithApp:app];
-        return;
-    }
 #endif
     
     if ([self findRunningApp:app.host]) {
@@ -869,76 +871,162 @@ static NSMutableSet* hostList;
 }
 
 #if TARGET_OS_TV
-// Debug entry point of the split screen mode, until it gets its own UI: the
-// clicked app is streamed on the top half, and the bottom half shows the other
-// paired PC that is online (the first one by name), running the app of the
-// same name if it has one, or else its Desktop.
-- (void) startDebugSplitScreenWithApp:(TemporaryApp*)topApp {
-    TemporaryHost* bottomHost = nil;
-    @synchronized (hostList) {
-        NSArray* sortedHosts = [[hostList allObjects] sortedArrayUsingSelector:@selector(compareName:)];
-        for (TemporaryHost* host in sortedHosts) {
-            if (host != topApp.host &&
-                host.pairState == PairStatePaired &&
-                host.state == StateOnline &&
-                host.activeAddress != nil) {
-                bottomHost = host;
+#pragma mark Split screen
+
+// Keys of the user defaults that remember the last split screen session (host
+// UUID and app ID of the top and bottom streams), so it can be relaunched in
+// one step.
+static NSString* const kSplitLastHostKeys[2] = { @"splitLastTopHost", @"splitLastBottomHost" };
+static NSString* const kSplitLastAppKeys[2] = { @"splitLastTopApp", @"splitLastBottomApp" };
+
+- (NSString*) splitScreenNameForApp:(TemporaryApp*)app {
+    return [NSString stringWithFormat:@"%@ - %@", app.host.name, app.name];
+}
+
+- (void) showSplitScreenMessage:(NSString*)message {
+    UIAlertController* alert = [UIAlertController alertControllerWithTitle:@"Split Screen"
+                                                                   message:message
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+    [[self activeViewController] presentViewController:alert animated:YES completion:nil];
+}
+
+// The apps of the last split screen session (top, then bottom), or nil if
+// there is none or if one of them is not known anymore.
+- (NSArray<TemporaryApp*>*) lastSplitScreenApps {
+    NSUserDefaults* defaults = [NSUserDefaults standardUserDefaults];
+    NSMutableArray<TemporaryApp*>* apps = [[NSMutableArray alloc] init];
+
+    for (int i = 0; i < 2; i++) {
+        NSString* hostUuid = [defaults stringForKey:kSplitLastHostKeys[i]];
+        NSString* appId = [defaults stringForKey:kSplitLastAppKeys[i]];
+        if (hostUuid == nil || appId == nil) {
+            return nil;
+        }
+
+        TemporaryApp* foundApp = nil;
+        @synchronized (hostList) {
+            for (TemporaryHost* host in hostList) {
+                if (![host.uuid isEqualToString:hostUuid]) {
+                    continue;
+                }
+                for (TemporaryApp* app in host.appList) {
+                    if ([app.id isEqualToString:appId]) {
+                        foundApp = app;
+                        break;
+                    }
+                }
                 break;
+            }
+        }
+
+        if (foundApp == nil) {
+            return nil;
+        }
+        [apps addObject:foundApp];
+    }
+
+    return apps;
+}
+
+// Adds the split screen actions to the menu shown by a long press on an app.
+// The split screen is set up in two steps: an app of one PC is chosen for the
+// top half, then an app of another PC for the bottom half, which starts it.
+- (void) addSplitScreenActionsToAlert:(UIAlertController*)alertController forApp:(TemporaryApp*)app {
+    // Forget the top choice if its PC has been removed since
+    if (_splitScreenTopApp != nil) {
+        @synchronized (hostList) {
+            if (_splitScreenTopApp.host == nil || ![hostList containsObject:_splitScreenTopApp.host]) {
+                _splitScreenTopApp = nil;
             }
         }
     }
     
-    NSString* error = nil;
-    TemporaryApp* bottomApp = nil;
-    if (bottomHost == nil) {
-        error = @"Split screen needs a second paired PC that is online.";
+    TemporaryApp* topApp = _splitScreenTopApp;
+    NSString* info = nil;
+
+    if (topApp != nil && topApp.host != app.host) {
+        [alertController addAction:[UIAlertAction actionWithTitle:@"Split Screen: Play on Bottom" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action) {
+            [self startSplitScreenWithTopApp:topApp bottomApp:app];
+        }]];
+    }
+
+    [alertController addAction:[UIAlertAction actionWithTitle:topApp == nil ? @"Split Screen: Play on Top" : @"Split Screen: Play on Top Instead" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action) {
+        self->_splitScreenTopApp = app;
+        [self showSplitScreenMessage:[NSString stringWithFormat:@"%@ will play on the top half.\n\nNow open another PC, hold the Select button on a game and choose \"Split Screen: Play on Bottom\".", [self splitScreenNameForApp:app]]];
+    }]];
+
+    if (topApp != nil) {
+        info = [NSString stringWithFormat:@"Split screen, top half: %@", [self splitScreenNameForApp:topApp]];
+
+        [alertController addAction:[UIAlertAction actionWithTitle:@"Split Screen: Cancel" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action) {
+            self->_splitScreenTopApp = nil;
+        }]];
     }
     else {
-        TemporaryApp* desktopApp = nil;
-        for (TemporaryApp* candidate in bottomHost.appList) {
-            if (candidate.name == nil) {
-                continue;
-            }
-            if (topApp.name != nil && [candidate.name caseInsensitiveCompare:topApp.name] == NSOrderedSame) {
-                bottomApp = candidate;
-                break;
-            }
-            if ([candidate.name caseInsensitiveCompare:@"Desktop"] == NSOrderedSame) {
-                desktopApp = candidate;
-            }
-        }
-        if (bottomApp == nil) {
-            bottomApp = desktopApp;
-        }
-        if (bottomApp == nil) {
-            error = [NSString stringWithFormat:@"No \"%@\" or \"Desktop\" app is known for %@. Open the app list of that PC once, then try again.", topApp.name, bottomHost.name];
+        NSArray<TemporaryApp*>* lastApps = [self lastSplitScreenApps];
+        if (lastApps != nil) {
+            info = [NSString stringWithFormat:@"Last split screen: %@ / %@", [self splitScreenNameForApp:lastApps[0]], [self splitScreenNameForApp:lastApps[1]]];
+
+            [alertController addAction:[UIAlertAction actionWithTitle:@"Split Screen: Relaunch Last" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action) {
+                [self startSplitScreenWithTopApp:lastApps[0] bottomApp:lastApps[1]];
+            }]];
         }
     }
-    
-    if (error != nil) {
-        Log(LOG_E, @"Split screen: %@", error);
-        UIAlertController* alert = [UIAlertController alertControllerWithTitle:@"Split Screen"
-                                                                       message:error
-                                                                preferredStyle:UIAlertControllerStyleAlert];
-        [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
-        [[self activeViewController] presentViewController:alert animated:YES completion:nil];
+
+    if (info != nil) {
+        NSString* message = alertController.message;
+        alertController.message = message.length > 0 ? [NSString stringWithFormat:@"%@\n%@", message, info] : info;
+    }
+}
+
+// Starts the split screen: topApp on the top half, bottomApp on the bottom
+// half. The two apps must be on two different PCs.
+- (void) startSplitScreenWithTopApp:(TemporaryApp*)topApp bottomApp:(TemporaryApp*)bottomApp {
+    if (topApp.host == nil || bottomApp.host == nil || topApp.host == bottomApp.host) {
+        [self showSplitScreenMessage:@"Split screen needs two games on two different PCs."];
         return;
     }
-    
+
+    NSArray<TemporaryApp*>* chosenApps = @[topApp, bottomApp];
+    for (TemporaryApp* app in chosenApps) {
+        TemporaryHost* host = app.host;
+        if (host.pairState != PairStatePaired || host.state != StateOnline || host.activeAddress == nil) {
+            [self showSplitScreenMessage:[NSString stringWithFormat:@"%@ is not available. Make sure this PC is on and paired, then try again.", host.name]];
+            return;
+        }
+    }
+
+    [_appManager stopRetrieving];
+
     NSMutableArray<StreamConfiguration*>* configs = [[NSMutableArray alloc] init];
     NSMutableArray<NSString*>* names = [[NSMutableArray alloc] init];
-    for (TemporaryApp* app in @[topApp, bottomApp]) {
+    for (TemporaryApp* chosenApp in chosenApps) {
+        // If another app is already running on this PC, the host can only
+        // resume that one: this is what will be streamed.
+        TemporaryApp* runningApp = [self findRunningApp:chosenApp.host];
+        TemporaryApp* app = runningApp != nil ? runningApp : chosenApp;
+
         // Start from the regular stream configuration of this app, then
         // adapt it to half a screen
         [self prepareToStreamApp:app];
         [SplitStreamViewController applySplitProfileToConfig:_streamConfig];
         [configs addObject:_streamConfig];
-        [names addObject:[NSString stringWithFormat:@"%@ - %@", app.host.name, app.name]];
+        [names addObject:[self splitScreenNameForApp:app]];
     }
     _streamConfig = nil;
-    
+
+    // Remember this session so it can be relaunched in one step
+    NSUserDefaults* defaults = [NSUserDefaults standardUserDefaults];
+    for (int i = 0; i < 2; i++) {
+        [defaults setObject:chosenApps[i].host.uuid forKey:kSplitLastHostKeys[i]];
+        [defaults setObject:chosenApps[i].id forKey:kSplitLastAppKeys[i]];
+    }
+
+    _splitScreenTopApp = nil;
+
     Log(LOG_I, @"Split screen: top = %@, bottom = %@", names[0], names[1]);
-    
+
     SplitStreamViewController* splitFrame = [[SplitStreamViewController alloc] initWithConfigs:configs names:names];
     [self.navigationController pushViewController:splitFrame animated:YES];
 }
