@@ -1,0 +1,67 @@
+# Build tvOS signé + envoi TestFlight (testeurs internes).
+#
+# Prérequis côté Codemagic (voir le plan, section 5.3) :
+#   - Intégration "Developer Portal" (clé API App Store Connect, rôle App Manager),
+#     dont le nom doit correspondre à integrations.app_store_connect ci-dessous.
+#   - Groupe de variables "signing" contenant CERTIFICATE_PRIVATE_KEY (clé RSA 2048
+#     au format PEM, marquée "Secure"), utilisée pour créer le certificat de distribution.
+#   - App créée dans App Store Connect (plateforme tvOS) avec le bundle ID BUNDLE_ID.
+#
+# Déclenchement : pousser un tag "tf-*" (ex. tf-phase0-1), ou lancer le workflow
+# à la main depuis l'interface Codemagic. Les simples push ne déclenchent rien,
+# pour ne pas envoyer chaque commit de travail sur TestFlight.
+#
+# Les builds TestFlight expirent après 90 jours : ajouter un build planifié
+# (onglet "Scheduled builds" de l'app dans Codemagic, toutes les 8 semaines).
+
+workflows:
+  tvos-testflight:
+    name: tvOS TestFlight
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    integrations:
+      app_store_connect: codemagic
+    environment:
+      groups:
+        - signing
+      vars:
+        XCODE_PROJECT: "Moonlight.xcodeproj"
+        XCODE_SCHEME: "Moonlight TV"
+        BUNDLE_ID: "com.thomasrooty.moonlightsplit"
+      xcode: latest
+    triggering:
+      events:
+        - tag
+      tag_patterns:
+        - pattern: "tf-*"
+          include: true
+    scripts:
+      - name: Sous-modules
+        script: git submodule update --init --recursive
+      - name: Trousseau temporaire
+        script: keychain initialize
+      - name: Certificat et profil de distribution tvOS
+        script: |
+          app-store-connect fetch-signing-files "$BUNDLE_ID" \
+            --type TVOS_APP_STORE \
+            --create
+      - name: Installation du certificat
+        script: keychain add-certificates
+      - name: Réglages de signature du projet
+        script: xcode-project use-profiles --project "$XCODE_PROJECT"
+      - name: Build de l'ipa
+        script: |
+          # Numéro de build croissant sans dépendre d'App Store Connect (AAMMJJHHMM, UTC)
+          BUILD_NUMBER=$(date -u +%y%m%d%H%M)
+          echo "Numéro de build : $BUILD_NUMBER"
+          xcode-project build-ipa \
+            --project "$XCODE_PROJECT" \
+            --scheme "$XCODE_SCHEME" \
+            --archive-xcargs "COMPILER_INDEX_STORE_ENABLE=NO CURRENT_PROJECT_VERSION=$BUILD_NUMBER"
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+      - $HOME/Library/Developer/Xcode/DerivedData/**/Build/**/*.dSYM
+    publishing:
+      app_store_connect:
+        auth: integration
