@@ -28,7 +28,11 @@ workflows:
         XCODE_PROJECT: "Moonlight.xcodeproj"
         XCODE_SCHEME: "Moonlight TV"
         BUNDLE_ID: "com.thomasrooty.moonlightsplit"
-      xcode: latest
+      # Xcode 26 volontairement, pas "latest" : une app UIKit compilée avec le SDK 27
+      # ne se lance pas si elle n'adopte pas le cycle de vie UIScene (note Apple TN3187),
+      # et Moonlight upstream ne l'adopte pas encore. À repasser sur "latest" quand
+      # upstream (ou ce fork) aura migré.
+      xcode: 26.6
     triggering:
       events:
         - tag
